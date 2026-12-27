@@ -94,6 +94,7 @@ struct dev_and_inode
 };
 
 long pagesize;
+static int exit_status = EXIT_SUCCESS;
 
 int64_t total_pages=0;
 int64_t total_pages_in_core=0;
@@ -528,6 +529,7 @@ void vmtouch_file(char *path) {
       goto retry_open;
     }
 
+    exit_status = EXIT_FAILURE;
     warning("unable to open %s (%s), skipping", path, strerror(errno));
     goto bail;
   }
@@ -535,6 +537,7 @@ void vmtouch_file(char *path) {
   res = fstat(fd, &sb);
 
   if (res) {
+    exit_status = EXIT_FAILURE;
     warning("unable to fstat %s (%s), skipping", path, strerror(errno));
     goto bail;
   }
@@ -542,6 +545,7 @@ void vmtouch_file(char *path) {
   if (S_ISBLK(sb.st_mode)) {
 #if defined(__linux__)
     if (ioctl(fd, BLKGETSIZE64, &len_of_file)) {
+      exit_status = EXIT_FAILURE;
       warning("unable to ioctl %s (%s), skipping", path, strerror(errno));
       goto bail;
     }
@@ -575,6 +579,7 @@ void vmtouch_file(char *path) {
   mem = mmap(NULL, len_of_range, PROT_READ, MAP_SHARED, fd, offset);
 
   if (mem == MAP_FAILED) {
+    exit_status = EXIT_FAILURE;
     warning("unable to mmap file %s (%s), skipping", path, strerror(errno));
     goto bail;
   }
@@ -589,11 +594,15 @@ void vmtouch_file(char *path) {
     if (o_verbose) printf("Evicting %s\n", path);
 
 #if defined(__linux__) || defined(__hpux)
-    if (posix_fadvise(fd, offset, len_of_range, POSIX_FADV_DONTNEED))
+    if (posix_fadvise(fd, offset, len_of_range, POSIX_FADV_DONTNEED)) {
+      exit_status = EXIT_FAILURE;
       warning("unable to posix_fadvise file %s (%s)", path, strerror(errno));
+    }
 #elif defined(__FreeBSD__) || defined(__sun__) || defined(__APPLE__)
-    if (msync(mem, len_of_range, MS_INVALIDATE))
+    if (msync(mem, len_of_range, MS_INVALIDATE)) {
+      exit_status = EXIT_FAILURE;
       warning("unable to msync invalidate file %s (%s)", path, strerror(errno));
+    }
 #else
     fatal("cache eviction not (yet?) supported on this platform");
 #endif
@@ -764,6 +773,7 @@ void vmtouch_crawl(char *path) {
   res = o_followsymlinks ? stat(path, &sb) : lstat(path, &sb);
 
   if (res) {
+    exit_status = EXIT_FAILURE;
     warning("unable to stat %s (%s)", path, strerror(errno));
     return;
   } else {
@@ -824,6 +834,7 @@ void vmtouch_crawl(char *path) {
           goto retry_opendir;
         }
 
+        exit_status = EXIT_FAILURE;
         warning("unable to opendir %s (%s), skipping", path, strerror(errno));
         return;
       }
@@ -873,6 +884,7 @@ static void vmtouch_batch_crawl(const char *path) {
   } else {
     f = fopen(path, "r");
     if (!f) {
+      exit_status = EXIT_FAILURE;
       warning("unable to open %s (%s), skipping", path, strerror(errno));
       return;
     }
@@ -1076,5 +1088,5 @@ int main(int argc, char **argv) {
     }
   }
 
-  return 0;
+  return exit_status;
 }
